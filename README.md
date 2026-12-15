@@ -1,10 +1,12 @@
 # Gubber
 
-Gubber backs up GitHub repositories visible to your token. It stores full Git bundles on local disk, retains older versions, and keeps the latest saved bundle if a repository disappears from GitHub.
+Gubber backs up GitHub repositories visible to your token. It keeps one full Git bundle per repository in `LOCATION/bundles`. It replaces that bundle after a successful update and keeps the last saved copy if the repository disappears from GitHub. Use filesystem snapshots of `LOCATION/bundles` for older versions. Existing `T-1`, `T-2`, and other history directories stay on disk.
 
-Gubber creates `gubber.db` in `LOCATION` for backup settings and the inventory of current bundles. The inventory is rebuilt from `T-0` after each cycle, including any bundles for repositories that have since been deleted upstream. Git bundles stay on disk. An existing `repos.json` can be removed after upgrading because its event hashes are obsolete.
+Gubber creates `gubber.db` in `LOCATION` for backup settings and the inventory of current bundles. The inventory is rebuilt from `bundles` after each cycle, including any bundles for repositories that have since been deleted upstream. Git bundles stay on disk. An existing `repos.json` can be removed after upgrading because its event hashes are obsolete.
 
-`LOCATION` selects the backup directory and `GITHUB_TOKEN` supplies the credential. Set `TEMP_LOCATION`, `INTERVAL` (seconds), or `BACKUPS` in the environment to update the settings in SQLite at startup. When omitted, Gubber uses the saved values, with first-run defaults of the system temporary directory, 86400 seconds, and 30 generations.
+`LOCATION` selects the backup directory and `GITHUB_TOKEN` supplies the credential. Set `TEMP_LOCATION` or `INTERVAL` (seconds) in the environment to update the settings in SQLite at startup. When omitted, Gubber uses the saved values, with first-run defaults of the system temporary directory and 86400 seconds.
+
+When upgrading a generation-based installation, stop Gubber and rename `LOCATION/T-0` to `LOCATION/bundles` to carry forward the latest backups, including those for deleted repositories. Move the old `gubber.db` aside and set any custom interval or staging directory in the environment for the next start. Gubber creates a fresh database and inventories the bundles.
 
 ## Installation
 

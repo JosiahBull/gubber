@@ -16,15 +16,13 @@ import (
 type Settings struct {
 	TempLocation string
 	Interval     int
-	Backups      int
 }
 
 const schema = `
 CREATE TABLE IF NOT EXISTS settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     temp_location TEXT NOT NULL,
-    interval_seconds INTEGER NOT NULL CHECK (interval_seconds > 0),
-    backups INTEGER NOT NULL CHECK (backups > 0)
+    interval_seconds INTEGER NOT NULL CHECK (interval_seconds > 0)
 );
 CREATE TABLE IF NOT EXISTS repository_backups (
     repository TEXT PRIMARY KEY,
@@ -56,23 +54,22 @@ func Open(root string) (*sql.DB, error) {
 
 func LoadSettings(db *sql.DB) (Settings, error) {
 	var settings Settings
-	err := db.QueryRow("SELECT temp_location, interval_seconds, backups FROM settings WHERE id = 1").
-		Scan(&settings.TempLocation, &settings.Interval, &settings.Backups)
+	err := db.QueryRow("SELECT temp_location, interval_seconds FROM settings WHERE id = 1").
+		Scan(&settings.TempLocation, &settings.Interval)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Settings{TempLocation: os.TempDir(), Interval: 86400, Backups: 30}, nil
+		return Settings{TempLocation: os.TempDir(), Interval: 86400}, nil
 	}
 	return settings, err
 }
 
 func SaveSettings(db *sql.DB, settings Settings) error {
 	_, err := db.Exec(`
-        INSERT INTO settings (id, temp_location, interval_seconds, backups)
-        VALUES (1, ?, ?, ?)
+        INSERT INTO settings (id, temp_location, interval_seconds)
+        VALUES (1, ?, ?)
         ON CONFLICT (id) DO UPDATE SET
             temp_location = excluded.temp_location,
-            interval_seconds = excluded.interval_seconds,
-            backups = excluded.backups
-    `, settings.TempLocation, settings.Interval, settings.Backups)
+            interval_seconds = excluded.interval_seconds
+    `, settings.TempLocation, settings.Interval)
 	return err
 }
 
@@ -88,7 +85,7 @@ func RefreshBackups(db *sql.DB, root string) error {
 		return err
 	}
 
-	current := filepath.Join(root, "T-0")
+	current := filepath.Join(root, "bundles")
 	err = filepath.WalkDir(current, func(path string, entry fs.DirEntry, err error) error {
 		if path == current && errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -108,7 +105,7 @@ func RefreshBackups(db *sql.DB, root string) error {
 			return nil
 		}
 		repository := filepath.Base(owner) + "/" + strings.TrimSuffix(entry.Name(), ".bundle")
-		bundlePath := filepath.ToSlash(filepath.Join("T-0", filepath.Base(owner), entry.Name()))
+		bundlePath := filepath.ToSlash(filepath.Join("bundles", filepath.Base(owner), entry.Name()))
 		_, err = tx.Exec(`
             INSERT INTO repository_backups (repository, bundle_path, size_bytes, modified_at)
             VALUES (?, ?, ?, ?)

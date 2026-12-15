@@ -87,11 +87,8 @@ func runBackupCycle(config *config.Config, github *download.GitHubAPI, downloade
 		return
 	}
 
-	fmt.Printf("Downloading %d repos\n", len(repos))
-
-	fmt.Printf("Downloading all %d repositories, and migrating old ones\n", len(repos))
-
-	if err := downloader.MigrateRepos(repos, &config.Location, config.Backups, &config.TempLocation); err != nil {
+	fmt.Printf("Backing up %d repositories\n", len(repos))
+	if err := downloader.BackupRepos(repos, config.Location, config.TempLocation); err != nil {
 		fmt.Printf("Backup cycle completed with errors:\n%v\n", err)
 		return
 	}

@@ -109,7 +109,7 @@ func TestDownloadRepo_Success(t *testing.T) {
 
 	backupRoot := t.TempDir()
 	staging := t.TempDir()
-	destDir := filepath.Join(backupRoot, "T-0")
+	destDir := filepath.Join(backupRoot, "bundles")
 	repo := &github.Repository{
 		Name:     &name,
 		FullName: &fullName,
@@ -154,18 +154,14 @@ func TestDownloadRepo_Success(t *testing.T) {
 	if changed := d.ChangedRepos(backupRoot, repos); len(changed) != 1 {
 		t.Fatal("new branches and tags must trigger a backup")
 	}
-	if err := d.MigrateRepos(d.ChangedRepos(backupRoot, repos), &backupRoot, 3, &staging); err != nil {
+	if err := d.BackupRepos(d.ChangedRepos(backupRoot, repos), backupRoot, staging); err != nil {
 		t.Fatal(err)
 	}
 	if changed := d.ChangedRepos(backupRoot, repos); len(changed) != 0 {
 		t.Fatal("annotated tag or HEAD was counted twice")
 	}
-	previous, err := d.gitRefs("bundle", "list-heads", filepath.Join(backupRoot, "T-1", owner, name+".bundle"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := previous["refs/tags/v1"]; ok {
-		t.Fatal("the prior bundle should contain the refs from before the tag was added")
+	if _, err := os.Stat(filepath.Join(backupRoot, "T-1")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected history directory: %v", err)
 	}
 	run(bareDir, "git", "branch", "-D", "feature")
 	if changed := d.ChangedRepos(backupRoot, repos); len(changed) != 1 {

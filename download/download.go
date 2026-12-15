@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 
@@ -119,21 +118,18 @@ func (d *Downloader) DownloadRepo(repo *github.Repository, location *string) err
 	return nil
 }
 
-func (d *Downloader) MigrateRepos(repos []*github.Repository, location *string, backups int, tempLocation *string) error {
-	return MigrateReposWithDownloader(d, repos, location, backups, tempLocation)
+func (d *Downloader) BackupRepos(repos []*github.Repository, location, tempLocation string) error {
+	return BackupReposWithDownloader(d, repos, location, tempLocation)
 }
 
-func MigrateReposWithDownloader(dl RepoDownloader, repos []*github.Repository, location *string, backups int, tempLocation *string) error {
+func BackupReposWithDownloader(dl RepoDownloader, repos []*github.Repository, location, tempLocation string) error {
 	if len(repos) == 0 {
 		return nil
 	}
-	if backups < 1 {
-		return errors.New("backup limit must be at least 1")
-	}
-	if err := os.MkdirAll(*location, 0755); err != nil {
+	if err := os.MkdirAll(location, 0755); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(*location, ".gubber.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := os.OpenFile(filepath.Join(location, ".gubber.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
 	}
@@ -142,96 +138,26 @@ func MigrateReposWithDownloader(dl RepoDownloader, repos []*github.Repository, l
 		return fmt.Errorf("lock backup directory: %w", err)
 	}
 
-	stage, err := os.MkdirTemp(*tempLocation, "gubber-")
+	stage, err := os.MkdirTemp(tempLocation, "gubber-")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.RemoveAll(stage) }()
 
 	var failures []error
-	rotated := false
-	current := filepath.Join(*location, "T-0")
+	current := filepath.Join(location, "bundles")
 	for _, repo := range repos {
 		if err := dl.DownloadRepo(repo, &stage); err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", repo.GetFullName(), err))
 			continue
 		}
-		if !rotated {
-			if err := rotateHistory(*location, backups); err != nil {
-				return errors.Join(append(failures, fmt.Errorf("rotate backup history: %w", err))...)
-			}
-			rotated = true
-		}
-
 		relative := filepath.Join(repo.GetOwner().GetLogin(), repo.GetName()+".bundle")
 		bundle := filepath.Join(current, relative)
-		if backups > 1 {
-			_, err := os.Stat(bundle)
-			if err == nil {
-				err = publishBundle(bundle, filepath.Join(*location, "T-1", relative))
-			} else if errors.Is(err, os.ErrNotExist) {
-				err = nil
-			}
-			if err != nil {
-				failures = append(failures, fmt.Errorf("%s: archive previous bundle: %w", repo.GetFullName(), err))
-				continue
-			}
-		}
 		if err := publishBundle(filepath.Join(stage, relative), bundle); err != nil {
 			failures = append(failures, fmt.Errorf("%s: publish bundle: %w", repo.GetFullName(), err))
 		}
 	}
 	return errors.Join(failures...)
-}
-
-func rotateHistory(location string, backups int) error {
-	generation := func(index int) string {
-		return filepath.Join(location, "T-"+strconv.Itoa(index))
-	}
-
-	// Retire the cutoff left by a previous rotation and the oldest retained
-	// generation. Recover a sole surviving bundle before removing either.
-	for _, index := range []int{backups, backups - 1} {
-		if index == 0 {
-			continue
-		}
-		expired := generation(index)
-		err := filepath.WalkDir(expired, func(path string, entry os.DirEntry, err error) error {
-			if path == expired && errors.Is(err, os.ErrNotExist) {
-				return nil
-			}
-			if err != nil || entry.IsDir() || filepath.Ext(path) != ".bundle" {
-				return err
-			}
-			relative, err := filepath.Rel(expired, path)
-			if err != nil {
-				return err
-			}
-			for i := 0; i < index; i++ {
-				info, err := os.Stat(filepath.Join(generation(i), relative))
-				if err == nil && info.Mode().IsRegular() {
-					return nil
-				}
-				if err != nil && !errors.Is(err, os.ErrNotExist) {
-					return err
-				}
-			}
-			return publishBundle(path, filepath.Join(generation(0), relative))
-		})
-		if err != nil {
-			return err
-		}
-		if err := os.RemoveAll(expired); err != nil {
-			return err
-		}
-	}
-
-	for i := backups - 2; i >= 1; i-- {
-		if err := os.Rename(generation(i), generation(i+1)); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	return nil
 }
 
 // Keep partial copies out of the backup path, including across filesystems.
@@ -273,8 +199,8 @@ func publishBundle(source, destination string) error {
 		return err
 	}
 
-	generation := filepath.Dir(owner)
-	for _, path := range []string{owner, generation, filepath.Dir(generation)} {
+	bundles := filepath.Dir(owner)
+	for _, path := range []string{owner, bundles, filepath.Dir(bundles)} {
 		dir, err := os.Open(path)
 		if err != nil {
 			return err
