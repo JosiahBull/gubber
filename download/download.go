@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/google/go-github/v93/github"
 )
@@ -120,146 +119,171 @@ func (d *Downloader) DownloadRepo(repo *github.Repository, location *string) err
 	return nil
 }
 
-// DownloadRepos will download all repos from github, saving them in the preconfigured location, under org/repo-name
-func (d *Downloader) DownloadRepos(repos []*github.Repository, location *string) error {
-	const maxRetryTimes = 10
+func (d *Downloader) MigrateRepos(repos []*github.Repository, location *string, backups int, tempLocation *string) error {
+	return MigrateReposWithDownloader(d, repos, location, backups, tempLocation)
+}
 
+func MigrateReposWithDownloader(dl RepoDownloader, repos []*github.Repository, location *string, backups int, tempLocation *string) error {
 	if len(repos) == 0 {
-		return errors.New("no repos to download")
+		return nil
 	}
+	if backups < 1 {
+		return errors.New("backup limit must be at least 1")
+	}
+	if err := os.MkdirAll(*location, 0755); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(*location, ".gubber.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return fmt.Errorf("lock backup directory: %w", err)
+	}
+
+	stage, err := os.MkdirTemp(*tempLocation, "gubber-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+
+	var failures []error
+	rotated := false
+	current := filepath.Join(*location, "T-0")
 	for _, repo := range repos {
-		errCount := 0
-		for {
-			err := d.DownloadRepo(repo, location)
+		if err := dl.DownloadRepo(repo, &stage); err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", repo.GetFullName(), err))
+			continue
+		}
+		if !rotated {
+			if err := rotateHistory(*location, backups); err != nil {
+				return errors.Join(append(failures, fmt.Errorf("rotate backup history: %w", err))...)
+			}
+			rotated = true
+		}
+
+		relative := filepath.Join(repo.GetOwner().GetLogin(), repo.GetName()+".bundle")
+		bundle := filepath.Join(current, relative)
+		if backups > 1 {
+			_, err := os.Stat(bundle)
+			if err == nil {
+				err = publishBundle(bundle, filepath.Join(*location, "T-1", relative))
+			} else if errors.Is(err, os.ErrNotExist) {
+				err = nil
+			}
 			if err != nil {
-				errCount++
-				// if error count is greater than 4, fail out
-				fmt.Println("Error downloading repo:", repo.GetFullName(), "due to error:", err)
-				if errCount > maxRetryTimes {
-					return fmt.Errorf("failed to download repo %s due to error %w", repo.GetFullName(), err)
-				}
-				// wait 10 seconds before trying again
-				time.Sleep(10 * time.Second)
+				failures = append(failures, fmt.Errorf("%s: archive previous bundle: %w", repo.GetFullName(), err))
 				continue
 			}
-			break
+		}
+		if err := publishBundle(filepath.Join(stage, relative), bundle); err != nil {
+			failures = append(failures, fmt.Errorf("%s: publish bundle: %w", repo.GetFullName(), err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func rotateHistory(location string, backups int) error {
+	generation := func(index int) string {
+		return filepath.Join(location, "T-"+strconv.Itoa(index))
+	}
+
+	// Retire the cutoff left by a previous rotation and the oldest retained
+	// generation. Recover a sole surviving bundle before removing either.
+	for _, index := range []int{backups, backups - 1} {
+		if index == 0 {
+			continue
+		}
+		expired := generation(index)
+		err := filepath.WalkDir(expired, func(path string, entry os.DirEntry, err error) error {
+			if path == expired && errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			if err != nil || entry.IsDir() || filepath.Ext(path) != ".bundle" {
+				return err
+			}
+			relative, err := filepath.Rel(expired, path)
+			if err != nil {
+				return err
+			}
+			for i := 0; i < index; i++ {
+				info, err := os.Stat(filepath.Join(generation(i), relative))
+				if err == nil && info.Mode().IsRegular() {
+					return nil
+				}
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+			}
+			return publishBundle(path, filepath.Join(generation(0), relative))
+		})
+		if err != nil {
+			return err
+		}
+		if err := os.RemoveAll(expired); err != nil {
+			return err
+		}
+	}
+
+	for i := backups - 2; i >= 1; i-- {
+		if err := os.Rename(generation(i), generation(i+1)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
 	return nil
 }
 
-func (d *Downloader) MigrateRepos(new_repos []*github.Repository, existing_path *string, backups_limit int, temp_location *string) error {
-	return MigrateReposWithDownloader(d, new_repos, existing_path, backups_limit, temp_location)
-}
+// Keep partial copies out of the backup path, including across filesystems.
+func publishBundle(source, destination string) error {
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = input.Close() }()
+	info, err := input.Stat()
+	if err != nil {
+		return err
+	}
 
-func MigrateReposWithDownloader(dl RepoDownloader, new_repos []*github.Repository, existing_path *string, backups_limit int, temp_location *string) error {
-	// create temporary location to download repos
-	temp_path := *temp_location + "/temp"
-	// if any files exist in the temp location, delete them
-	if Exists(temp_path) {
-		err := os.RemoveAll(temp_path)
+	owner := filepath.Dir(destination)
+	if err := os.MkdirAll(owner, 0755); err != nil {
+		return err
+	}
+	output, err := os.CreateTemp(owner, ".gubber-*.part")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(output.Name()) }()
+	defer func() { _ = output.Close() }()
+
+	if _, err := io.Copy(output, input); err != nil {
+		return err
+	}
+	if err := output.Chmod(info.Mode().Perm()); err != nil {
+		return err
+	}
+	if err := output.Sync(); err != nil {
+		return err
+	}
+	if err := output.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(output.Name(), destination); err != nil {
+		return err
+	}
+
+	generation := filepath.Dir(owner)
+	for _, path := range []string{owner, generation, filepath.Dir(generation)} {
+		dir, err := os.Open(path)
 		if err != nil {
-			return fmt.Errorf("failed to remove existing temp folder due to error %w", err)
+			return err
 		}
-	}
-	err := os.MkdirAll(temp_path, 0755)
-	if err != nil {
-		return fmt.Errorf("failed to create temp folder due to error %w", err)
-	}
-	defer func() { _ = os.RemoveAll(temp_path) }()
-
-	// download all new repos
-	err = dl.DownloadRepos(new_repos, &temp_path)
-	if err != nil {
-		return fmt.Errorf("failed to download new repos due to error %w", err)
-	}
-
-	// increment all backups by one, starting from T-backup_limit and working down
-	for i := backups_limit; i >= 0; i-- {
-		// if the backup exists, increment it
-		if Exists(*existing_path + "/T-" + strconv.Itoa(i)) {
-			err = os.Rename(*existing_path+"/T-"+strconv.Itoa(i), *existing_path+"/T-"+strconv.Itoa(i+1))
-			if err != nil {
-				return fmt.Errorf("failed to increment backup %d due to error %w", i, err)
-			}
-		}
-	}
-
-	// move the new repos to the existing path at T-0
-	err = MoveFolder(temp_path, *existing_path+"/T-0")
-	if err != nil {
-		return fmt.Errorf("failed to move new repos to existing path due to error %w", err)
-	}
-
-	// if a file exists in the older backup, but not the newer backup, move it to the newer backup
-	// if a file exists in both, generate a diff and replace the older backup with a .patch file
-	for i := backups_limit + 1; i >= 1; i-- {
-		// if the backup exists, increment it
-		if Exists(*existing_path + "/T-" + strconv.Itoa(i)) {
-			//location will contain folders, with items. Recurse into each folder one at a time
-			orgfiles, err := os.ReadDir(*existing_path + "/T-" + strconv.Itoa(i))
-			if err != nil {
-				return fmt.Errorf("failed to read directory %s due to error %w", *existing_path+"/T-"+strconv.Itoa(i), err)
-			}
-
-			for _, orgfile := range orgfiles {
-				// if the file is a directory, recurse into it
-				if orgfile.IsDir() {
-					// get a list of all files in the directory
-					files, err := os.ReadDir(*existing_path + "/T-" + strconv.Itoa(i) + "/" + orgfile.Name())
-					if err != nil {
-						return fmt.Errorf("failed to read directory %s due to error %w", *existing_path+"/T-"+strconv.Itoa(i)+"/"+orgfile.Name(), err)
-					}
-
-					// for each file, check if it exists in the newer backup
-					for _, file := range files {
-						if !Exists(*existing_path + "/T-" + strconv.Itoa(i-1) + "/" + orgfile.Name() + "/" + file.Name()) {
-							// if it doesn't, move it to the newer backup
-							// check if the org exists in the new backup, if it doesn't create the directory
-							if !Exists(*existing_path + "/T-" + strconv.Itoa(i-1) + "/" + orgfile.Name()) {
-								err = os.Mkdir(*existing_path+"/T-"+strconv.Itoa(i-1)+"/"+orgfile.Name(), 0755)
-								if err != nil {
-									return fmt.Errorf("failed to create directory %s due to error %w", *existing_path+"/T-"+strconv.Itoa(i-1)+"/"+orgfile.Name(), err)
-								}
-							}
-
-							err = os.Rename(*existing_path+"/T-"+strconv.Itoa(i)+"/"+orgfile.Name()+"/"+file.Name(), *existing_path+"/T-"+strconv.Itoa(i-1)+"/"+orgfile.Name()+"/"+file.Name())
-							if err != nil {
-								return fmt.Errorf("failed to move file %s from backup %d to backup %d due to error %w", file.Name(), i, i-1, err)
-							}
-						}
-					}
-				}
-			}
-
-			// if any of the orgFiles are empty folders, remove them
-			for _, orgfile := range orgfiles {
-				if orgfile.IsDir() {
-					// get a list of all files in the directory
-					files, err := os.ReadDir(*existing_path + "/T-" + strconv.Itoa(i) + "/" + orgfile.Name())
-					if err != nil {
-						return fmt.Errorf("failed to read directory %s due to error %w", *existing_path+"/T-"+strconv.Itoa(i)+"/"+orgfile.Name(), err)
-					}
-
-					if len(files) == 0 {
-						err = os.Remove(*existing_path + "/T-" + strconv.Itoa(i) + "/" + orgfile.Name())
-						if err != nil {
-							return fmt.Errorf("failed to remove directory %s due to error %w", *existing_path+"/T-"+strconv.Itoa(i)+"/"+orgfile.Name(), err)
-						}
-					}
-				}
-			}
-		}
-	}
-
-	// try to delete T-backup_limit if it exists
-	if Exists(*existing_path + "/T-" + strconv.Itoa(backups_limit)) {
-		err = os.RemoveAll(*existing_path + "/T-" + strconv.Itoa(backups_limit))
+		err = errors.Join(dir.Sync(), dir.Close())
 		if err != nil {
-			return fmt.Errorf("failed to delete backup %d due to error %w", backups_limit, err)
+			return err
 		}
 	}
-
 	return nil
 }
 

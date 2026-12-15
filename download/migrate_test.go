@@ -1,31 +1,33 @@
 package download
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-github/v93/github"
 )
 
-// mockDownloader creates fake bundle files in the download location to simulate DownloadRepos.
+// mockDownloader writes a partial staged bundle before returning an injected error.
 type mockDownloader struct {
-	repos []*github.Repository
+	failRepo string
 }
 
-func (m *mockDownloader) DownloadRepos(repos []*github.Repository, location *string) error {
-	m.repos = repos
-	for _, repo := range repos {
-		orgDir := filepath.Join(*location, repo.GetOwner().GetLogin())
-		if err := os.MkdirAll(orgDir, 0755); err != nil {
-			return err
-		}
-		bundlePath := filepath.Join(orgDir, repo.GetName()+".bundle")
-		if err := os.WriteFile(bundlePath, []byte("fake-bundle-"+repo.GetFullName()), 0644); err != nil {
-			return err
-		}
+func (m *mockDownloader) DownloadRepo(repo *github.Repository, location *string) error {
+	orgDir := filepath.Join(*location, repo.GetOwner().GetLogin())
+	if err := os.MkdirAll(orgDir, 0755); err != nil {
+		return err
 	}
-	return nil
+	bundlePath := filepath.Join(orgDir, repo.GetName()+".bundle")
+	if repo.GetFullName() == m.failRepo {
+		if err := os.WriteFile(bundlePath, []byte("partial"), 0644); err != nil {
+			return err
+		}
+		return errors.New("injected download failure")
+	}
+	return os.WriteFile(bundlePath, []byte("fake-bundle-"+repo.GetFullName()), 0644)
 }
 
 func strPtr(s string) *string { return &s }
@@ -210,5 +212,82 @@ func TestMigrateRepos_CleansEmptyOrgDirs(t *testing.T) {
 	t1OrgOld := filepath.Join(existingPath, "T-1", "org_old")
 	if Exists(t1OrgOld) {
 		t.Error("T-1/org_old/ should have been removed after promotion left it empty")
+	}
+}
+
+func TestMigrateRepos_KeepsBackingUpAndRetriesFailedRepo(t *testing.T) {
+	location, staging := t.TempDir(), t.TempDir()
+	first := makeRepo("org", "first")
+	failed := makeRepo("org", "failed")
+	last := makeRepo("org", "last")
+	current := filepath.Join(location, "T-0", "org")
+	if err := os.MkdirAll(current, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(current, "failed.bundle"), []byte("previous"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	dl := &mockDownloader{failRepo: failed.GetFullName()}
+	err := MigrateReposWithDownloader(dl, []*github.Repository{first, failed, last}, &location, 3, &staging)
+	if err == nil || !strings.Contains(err.Error(), failed.GetFullName()) {
+		t.Fatalf("expected the failed repository to be reported, got %v", err)
+	}
+
+	check := func(path, expected string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != expected {
+			t.Fatalf("%s = %q, %v; want %q", path, got, err, expected)
+		}
+	}
+	check(filepath.Join(current, "first.bundle"), "fake-bundle-org/first")
+	check(filepath.Join(current, "last.bundle"), "fake-bundle-org/last")
+	check(filepath.Join(current, "failed.bundle"), "previous")
+
+	dl.failRepo = ""
+	if err := MigrateReposWithDownloader(dl, []*github.Repository{failed}, &location, 3, &staging); err != nil {
+		t.Fatal(err)
+	}
+	check(filepath.Join(current, "failed.bundle"), "fake-bundle-org/failed")
+	check(filepath.Join(location, "T-1", "org", "failed.bundle"), "previous")
+}
+
+func TestMigrateRepos_PreservesOnlyCopyInExpiredGeneration(t *testing.T) {
+	location, staging := t.TempDir(), t.TempDir()
+	for generation, contents := range map[string]string{"T-1": "newer", "T-2": "older"} {
+		owner := filepath.Join(location, generation, "org")
+		if err := os.MkdirAll(owner, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(owner, "deleted.bundle"), []byte(contents), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := MigrateReposWithDownloader(&mockDownloader{}, []*github.Repository{makeRepo("org", "new")}, &location, 2, &staging); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(filepath.Join(location, "T-0", "org", "deleted.bundle"))
+	if err != nil || string(content) != "newer" {
+		t.Fatalf("expected newest surviving bundle, got %q, %v", content, err)
+	}
+}
+
+func TestMigrateRepos_AWriteFailureDoesNotBlockOtherRepos(t *testing.T) {
+	location, staging := t.TempDir(), t.TempDir()
+	dir := filepath.Join(location, "T-0", "blocked")
+	if err := os.MkdirAll(filepath.Dir(dir), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	repos := []*github.Repository{makeRepo("blocked", "repo"), makeRepo("org", "healthy")}
+	err := MigrateReposWithDownloader(&mockDownloader{}, repos, &location, 3, &staging)
+	if err == nil || !strings.Contains(err.Error(), "blocked/repo") {
+		t.Fatalf("expected the failed write to be reported, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(location, "T-0", "org", "healthy.bundle")); err != nil {
+		t.Fatal(err)
 	}
 }

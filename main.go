@@ -87,7 +87,7 @@ func main() {
 
 		err = downloader.MigrateRepos(repos, &config.Location, config.Backups, &config.TempLocation)
 		if err != nil {
-			fmt.Printf("failed to migrate repos due to error %v\n", err)
+			fmt.Printf("Backup cycle completed with errors:\n%v\n", err)
 			continue
 		}
 
