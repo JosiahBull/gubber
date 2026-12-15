@@ -18,7 +18,10 @@ func main() {
 
 	ctx := context.Background()
 
-	github := download.NewGitHubAPI(ctx, &config.Token)
+	github, err := download.NewGitHubAPI(ctx, &config.Token)
+	if err != nil {
+		panic(err)
+	}
 	downloader := download.NewDownloader(ctx, &config.Token)
 
 	first := true

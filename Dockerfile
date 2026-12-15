@@ -1,4 +1,4 @@
-FROM golang:1.27-alpine AS builder
+FROM golang:1.27.5-alpine3.25 AS builder
 
 WORKDIR /app
 
@@ -8,7 +8,7 @@ RUN go mod download
 
 RUN go build -o /gubber
 
-FROM alpine:3.24 AS runner
+FROM alpine:3.25 AS runner
 # update and install dependencies
 RUN apk update && \
     apk add --no-cache git rdiff-backup
