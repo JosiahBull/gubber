@@ -6,8 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/google/go-github/github"
-	"golang.org/x/oauth2"
+	"github.com/google/go-github/v93/github"
 )
 
 type GitHubAPI struct {
@@ -15,18 +14,12 @@ type GitHubAPI struct {
 	client *github.Client
 }
 
-func NewGitHubAPI(ctx context.Context, token *string) *GitHubAPI {
-	// login to github
-	ts := oauth2.StaticTokenSource(
-		&oauth2.Token{AccessToken: *token},
-	)
-	tc := oauth2.NewClient(ctx, ts)
-	client := github.NewClient(tc)
-
-	return &GitHubAPI{
-		ctx:    ctx,
-		client: client,
+func NewGitHubAPI(ctx context.Context, token *string) (*GitHubAPI, error) {
+	client, err := github.NewClient(github.WithAuthToken(*token))
+	if err != nil {
+		return nil, fmt.Errorf("create GitHub API client: %w", err)
 	}
+	return &GitHubAPI{ctx: ctx, client: client}, nil
 }
 
 // GetOrgs returns a list of organizations that the user can access
@@ -41,10 +34,10 @@ func (g *GitHubAPI) GetOrgs() ([]*github.Organization, error) {
 			return nil, fmt.Errorf("failed to get orgs: %w", err)
 		}
 
-		if resp.Remaining < 500 {
-			fmt.Printf("Rate limit reached, sleeping for %v seconds\n", time.Until(resp.Reset.Time).Seconds())
+		if resp.Rate.Remaining < 500 {
+			fmt.Printf("Rate limit reached, sleeping for %v seconds\n", time.Until(resp.Rate.Reset.Time).Seconds())
 
-			time.Sleep(time.Until(resp.Reset.Time))
+			time.Sleep(time.Until(resp.Rate.Reset.Time))
 		}
 
 		orgs = append(orgs, new_orgs...)
@@ -58,7 +51,7 @@ func (g *GitHubAPI) GetOrgs() ([]*github.Organization, error) {
 
 // GetRepos returns a list of repositories that the user can access, excluding orgs
 func (g *GitHubAPI) GetRepos() ([]*github.Repository, error) {
-	var opts = github.RepositoryListOptions{
+	var opts = github.RepositoryListByAuthenticatedUserOptions{
 		Type: "all",
 		ListOptions: github.ListOptions{
 			PerPage: 100,
@@ -66,15 +59,15 @@ func (g *GitHubAPI) GetRepos() ([]*github.Repository, error) {
 	}
 	repos := make([]*github.Repository, 0)
 	for {
-		new_repos, resp, err := g.client.Repositories.List(g.ctx, "", &opts)
+		new_repos, resp, err := g.client.Repositories.ListByAuthenticatedUser(g.ctx, &opts)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get repos: %w", err)
 		}
 
-		if resp.Remaining < 500 {
-			fmt.Printf("Rate limit reached, sleeping for %v seconds\n", time.Until(resp.Reset.Time).Seconds())
+		if resp.Rate.Remaining < 500 {
+			fmt.Printf("Rate limit reached, sleeping for %v seconds\n", time.Until(resp.Rate.Reset.Time).Seconds())
 
-			time.Sleep(time.Until(resp.Reset.Time))
+			time.Sleep(time.Until(resp.Rate.Reset.Time))
 		}
 
 		repos = append(repos, new_repos...)
@@ -101,10 +94,10 @@ func (g *GitHubAPI) GetOrgRepos(org *github.Organization) ([]*github.Repository,
 			return nil, fmt.Errorf("failed to get repos for org: %w", err)
 		}
 
-		if resp.Remaining < 500 {
-			fmt.Printf("Rate limit reached, sleeping for %v seconds\n", time.Until(resp.Reset.Time).Seconds())
+		if resp.Rate.Remaining < 500 {
+			fmt.Printf("Rate limit reached, sleeping for %v seconds\n", time.Until(resp.Rate.Reset.Time).Seconds())
 
-			time.Sleep(time.Until(resp.Reset.Time))
+			time.Sleep(time.Until(resp.Rate.Reset.Time))
 		}
 
 		repos = append(repos, new_repos...)
@@ -124,10 +117,13 @@ func (g *GitHubAPI) RemoveEmptyRepos(repos []*github.Repository) ([]*github.Repo
 
 		// will return 404 error if the repo is empty
 		if err != nil {
-			if resp.Remaining < 500 {
-				fmt.Printf("Rate limit reached, sleeping for %v seconds\n", time.Until(resp.Reset.Time).Seconds())
+			if resp == nil {
+				return nil, fmt.Errorf("failed to get contents of repo: %w", err)
+			}
+			if resp.Rate.Remaining < 500 {
+				fmt.Printf("Rate limit reached, sleeping for %v seconds\n", time.Until(resp.Rate.Reset.Time).Seconds())
 
-				time.Sleep(time.Until(resp.Reset.Time))
+				time.Sleep(time.Until(resp.Rate.Reset.Time))
 			}
 
 			if resp.StatusCode == 404 {
@@ -159,10 +155,10 @@ func (g *GitHubAPI) GetLastCommit(repo *github.Repository) (*string, error) {
 		return nil, fmt.Errorf("failed to get events for repo: %w", err)
 	}
 
-	if resp.Remaining < 500 {
-		fmt.Printf("Rate limit reached, sleeping for %v seconds\n", time.Until(resp.Reset.Time).Seconds())
+	if resp.Rate.Remaining < 500 {
+		fmt.Printf("Rate limit reached, sleeping for %v seconds\n", time.Until(resp.Rate.Reset.Time).Seconds())
 
-		time.Sleep(time.Until(resp.Reset.Time))
+		time.Sleep(time.Until(resp.Rate.Reset.Time))
 	}
 
 	// sha256 hash of resp body

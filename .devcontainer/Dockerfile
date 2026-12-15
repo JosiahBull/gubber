@@ -1,7 +1,7 @@
 FROM ghcr.io/josiahbull/dotfiles:main
 
 # Install Golang
-ENV GO_LINK=https://go.dev/dl/go1.23.2.linux-amd64.tar.gz
+ENV GO_LINK=https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
 RUN curl -L $GO_LINK | tar -C /usr/local -xzf -
 RUN echo 'export PATH=$PATH:/usr/local/go/bin' >> /root/.bashrc
 RUN echo 'export PATH=$PATH:/usr/local/go/bin' >> /root/.zshrc

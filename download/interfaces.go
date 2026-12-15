@@ -1,6 +1,6 @@
 package download
 
-import "github.com/google/go-github/github"
+import "github.com/google/go-github/v93/github"
 
 // RepoLister abstracts GitHub API operations for listing and inspecting repos.
 type RepoLister interface {

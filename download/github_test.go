@@ -8,13 +8,26 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/google/go-github/github"
+	"github.com/google/go-github/v93/github"
 )
+
+func newTestGitHubClient(t *testing.T, serverURL string) *github.Client {
+	t.Helper()
+	baseURL := serverURL + "/"
+	client, err := github.NewClient(github.WithURLs(&baseURL, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
 
 func TestNewGitHubAPI(t *testing.T) {
 	token := "test-token"
 	ctx := context.Background()
-	api := NewGitHubAPI(ctx, &token)
+	api, err := NewGitHubAPI(ctx, &token)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if api == nil {
 		t.Fatal("NewGitHubAPI returned nil")
 	}
@@ -32,8 +45,7 @@ func TestGetOrgs_Empty(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	client := github.NewClient(nil)
-	client.BaseURL, _ = client.BaseURL.Parse(server.URL + "/")
+	client := newTestGitHubClient(t, server.URL)
 
 	api := &GitHubAPI{ctx: context.Background(), client: client}
 	orgs, err := api.GetOrgs()
@@ -59,8 +71,7 @@ func TestGetRepos_SinglePage(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	client := github.NewClient(nil)
-	client.BaseURL, _ = client.BaseURL.Parse(server.URL + "/")
+	client := newTestGitHubClient(t, server.URL)
 
 	api := &GitHubAPI{ctx: context.Background(), client: client}
 	repos, err := api.GetRepos()
@@ -93,8 +104,7 @@ func TestGetLastCommit_HashesEvents(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	client := github.NewClient(nil)
-	client.BaseURL, _ = client.BaseURL.Parse(server.URL + "/")
+	client := newTestGitHubClient(t, server.URL)
 
 	api := &GitHubAPI{ctx: context.Background(), client: client}
 	repo := &github.Repository{
@@ -143,8 +153,7 @@ func TestGetOrgRepos_SinglePage(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	client := github.NewClient(nil)
-	client.BaseURL, _ = client.BaseURL.Parse(server.URL + "/")
+	client := newTestGitHubClient(t, server.URL)
 
 	api := &GitHubAPI{ctx: context.Background(), client: client}
 	org := &github.Organization{Login: &orgLogin}
@@ -189,8 +198,7 @@ func TestGetOrgs_Paginated(t *testing.T) {
 	server = httptest.NewServer(mux)
 	defer server.Close()
 
-	client := github.NewClient(nil)
-	client.BaseURL, _ = client.BaseURL.Parse(server.URL + "/")
+	client := newTestGitHubClient(t, server.URL)
 
 	api := &GitHubAPI{ctx: context.Background(), client: client}
 	orgs, err := api.GetOrgs()
@@ -242,8 +250,7 @@ func TestGetRepos_Paginated(t *testing.T) {
 	server = httptest.NewServer(mux)
 	defer server.Close()
 
-	client := github.NewClient(nil)
-	client.BaseURL, _ = client.BaseURL.Parse(server.URL + "/")
+	client := newTestGitHubClient(t, server.URL)
 
 	api := &GitHubAPI{ctx: context.Background(), client: client}
 	repos, err := api.GetRepos()
@@ -285,8 +292,7 @@ func TestRemoveEmptyRepos_FiltersEmpty(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	client := github.NewClient(nil)
-	client.BaseURL, _ = client.BaseURL.Parse(server.URL + "/")
+	client := newTestGitHubClient(t, server.URL)
 
 	api := &GitHubAPI{ctx: context.Background(), client: client}
 	repos := []*github.Repository{
@@ -320,8 +326,7 @@ func TestRemoveEmptyRepos_APIError(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	client := github.NewClient(nil)
-	client.BaseURL, _ = client.BaseURL.Parse(server.URL + "/")
+	client := newTestGitHubClient(t, server.URL)
 
 	api := &GitHubAPI{ctx: context.Background(), client: client}
 	repos := []*github.Repository{
@@ -355,8 +360,7 @@ func TestRemoveEmptyRepos_AllEmpty(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	client := github.NewClient(nil)
-	client.BaseURL, _ = client.BaseURL.Parse(server.URL + "/")
+	client := newTestGitHubClient(t, server.URL)
 
 	api := &GitHubAPI{ctx: context.Background(), client: client}
 	repos := []*github.Repository{
@@ -394,8 +398,7 @@ func TestRemoveEmptyRepos_NoneEmpty(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	client := github.NewClient(nil)
-	client.BaseURL, _ = client.BaseURL.Parse(server.URL + "/")
+	client := newTestGitHubClient(t, server.URL)
 
 	api := &GitHubAPI{ctx: context.Background(), client: client}
 	repos := []*github.Repository{
