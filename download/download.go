@@ -30,10 +30,45 @@ func NewDownloader(ctx context.Context, token *string) *Downloader {
 	}
 }
 
+func validateRepo(repo *github.Repository) error {
+	owner, name := repo.GetOwner().GetLogin(), repo.GetName()
+	for _, part := range []string{owner, name} {
+		if part == "" || part == "." || part == ".." || strings.ContainsAny(part, "/\\;|&") {
+			return fmt.Errorf("invalid repository name %q", repo.GetFullName())
+		}
+	}
+	if repo.GetFullName() != owner+"/"+name {
+		return fmt.Errorf("invalid repository name %q", repo.GetFullName())
+	}
+	return nil
+}
+
+func (d *Downloader) cloneURL(repo *github.Repository) string {
+	return fmt.Sprintf(d.cloneBaseURL, d.token, repo.GetFullName())
+}
+
+func (d *Downloader) gitCommand(args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(d.ctx, "git", args...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	return cmd
+}
+
+func (d *Downloader) gitError(err error) error {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		output := strings.TrimSpace(string(exit.Stderr))
+		if d.token != "" {
+			output = strings.ReplaceAll(output, d.token, "[redacted]")
+		}
+		return fmt.Errorf("%w: %s", err, output)
+	}
+	return err
+}
+
 // DownloadRepo will download a repo from github, saving it in the preconfigured location, under org/repo-name
 func (d *Downloader) DownloadRepo(repo *github.Repository, location *string) error {
-	if repo.GetFullName() == "" {
-		return errors.New("repo name is empty")
+	if err := validateRepo(repo); err != nil {
+		return err
 	}
 
 	// create the org folder if it doesn't exist
@@ -56,26 +91,16 @@ func (d *Downloader) DownloadRepo(repo *github.Repository, location *string) err
 		}
 	}
 
-	cloneURL := fmt.Sprintf(d.cloneBaseURL, d.token, repo.GetFullName())
-	cmd := exec.CommandContext(d.ctx, "git", "clone", "--mirror", cloneURL, org_folder+"/"+repo.GetName()+".git")
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("failed to download repo due to error %w\nstdout + stderr: %s", err, output)
+	cmd := d.gitCommand("clone", "--mirror", "--", d.cloneURL(repo), org_folder+"/"+repo.GetName()+".git")
+	if _, err := cmd.Output(); err != nil {
+		return fmt.Errorf("failed to download repo: %w", d.gitError(err))
 	}
 
-	// bundle the repo
-	// This is a security measure to prevent command injection.
-	if strings.ContainsAny(repo.GetName(), ";|&") {
-		return fmt.Errorf("repo name contains invalid characters: %s", repo.GetName())
-	}
 	fmt.Println("Bundling:", repo.GetFullName())
-	cmd = exec.CommandContext(d.ctx, "git", "bundle", "create", repo.GetName()+".bundle", "--all")
+	cmd = d.gitCommand("bundle", "create", repo.GetName()+".bundle", "--all")
 	cmd.Dir = org_folder + "/" + repo.GetName() + ".git"
-
-	// run command getting stdout and stderr
-	output, err = cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("failed to bundle repo due to error %w\nstdout + stderr: %s", err, output)
+	if _, err := cmd.Output(); err != nil {
+		return fmt.Errorf("failed to bundle repo: %w", d.gitError(err))
 	}
 
 	// move the bundle to the download location
