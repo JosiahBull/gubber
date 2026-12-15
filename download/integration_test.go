@@ -108,6 +108,7 @@ func TestDownloadRepo_Success(t *testing.T) {
 	}
 
 	backupRoot := t.TempDir()
+	staging := t.TempDir()
 	destDir := filepath.Join(backupRoot, "T-0")
 	repo := &github.Repository{
 		Name:     &name,
@@ -153,11 +154,18 @@ func TestDownloadRepo_Success(t *testing.T) {
 	if changed := d.ChangedRepos(backupRoot, repos); len(changed) != 1 {
 		t.Fatal("new branches and tags must trigger a backup")
 	}
-	if err := d.DownloadRepo(repo, &destDir); err != nil {
+	if err := d.MigrateRepos(d.ChangedRepos(backupRoot, repos), backupRoot, 3, staging); err != nil {
 		t.Fatal(err)
 	}
 	if changed := d.ChangedRepos(backupRoot, repos); len(changed) != 0 {
 		t.Fatal("annotated tag or HEAD was counted twice")
+	}
+	previous, err := d.gitRefs("bundle", "list-heads", filepath.Join(backupRoot, "T-1", owner, name+".bundle"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := previous["refs/tags/v1"]; ok {
+		t.Fatal("the prior bundle should contain the refs from before the tag was added")
 	}
 	run(bareDir, "git", "branch", "-D", "feature")
 	if changed := d.ChangedRepos(backupRoot, repos); len(changed) != 1 {
@@ -191,14 +199,5 @@ func TestDownloadRepo_CloneFailure(t *testing.T) {
 	err := d.DownloadRepo(repo, &destDir)
 	if err == nil {
 		t.Fatal("expected error when cloning from non-existent path, got nil")
-	}
-}
-
-func TestDownloadRepos_EmptyList(t *testing.T) {
-	d := NewDownloader(context.Background(), strPtr("fake"))
-	loc := t.TempDir()
-	err := d.DownloadRepos([]*github.Repository{}, &loc)
-	if err == nil {
-		t.Error("expected error for empty repo list")
 	}
 }

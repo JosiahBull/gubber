@@ -1,16 +1,17 @@
 # Gubber
 
-Gubber is a dockerised tool for backing up github repositories onto a local disk. It automatically keeps a configurable number of backups and deletes old backups as they rotate. Repositories that can no longer be seen on github are kept permanently, and never removed.
+Gubber backs up GitHub repositories visible to your token onto local disk. It starts a backup check when it launches and waits a day between checks by default.
 
-Gubber does not keep full backups of repositories for each day, instead generating a bundle and then generating diffs from that "current day" bundle for each day. This is to reduce the amount of data that is stored on the local disk.
+Gubber compares remote Git refs with the latest saved bundle. It creates a full bundle when branches, tags, or other advertised refs change. Each successful bundle replaces the current copy under `T-0/<owner>/<repo>.bundle`. If a repository fails, Gubber continues with the others and checks the failed repository again on the next run.
 
-Gubber includes a tool for restoring a backup automatically using these diffs, which can be found below.
+Earlier versions rotate through the numbered backup directories. The latest saved bundle stays in `T-0` if the upstream repository is deleted or becomes inaccessible. Bundles contain Git refs and their reachable objects. GitHub release artifacts and Git LFS object contents are outside the backup.
 
 ## Installation
 
 ```bash
-nano .env #add your gh key, configure variables, see .example.env
-docker-compose --env-file .env up -d
+cp .example.env .env
+nano .env # add your GitHub token and configure the backup interval and retention
+docker compose --env-file .env up -d
 ```
 
 ## Licensing and Contribution
