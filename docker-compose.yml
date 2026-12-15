@@ -13,4 +13,3 @@ services:
       LOCATION: ./repository
       TEMP_LOCATION: ${TEMP_LOCATION:-}
       INTERVAL: ${INTERVAL:-}
-      BACKUPS: ${BACKUPS:-}

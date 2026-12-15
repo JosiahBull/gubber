@@ -28,7 +28,7 @@ func (d *Downloader) ChangedRepos(location string, repos []*github.Repository) [
 			continue
 		}
 
-		bundle := filepath.Join(location, "T-0", repo.GetOwner().GetLogin(), repo.GetName()+".bundle")
+		bundle := filepath.Join(location, "bundles", repo.GetOwner().GetLogin(), repo.GetName()+".bundle")
 		local, err := d.gitRefs("bundle", "list-heads", bundle)
 		if err != nil || !maps.Equal(remote, local) {
 			changed = append(changed, repo)

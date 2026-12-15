@@ -48,14 +48,12 @@ func loadSettings(db *sql.DB) (state.Settings, error) {
 		return settings, fmt.Errorf("TEMP_LOCATION is not a directory: %s", settings.TempLocation)
 	}
 
-	for name, target := range map[string]*int{"INTERVAL": &settings.Interval, "BACKUPS": &settings.Backups} {
-		if value := os.Getenv(name); value != "" {
-			parsed, err := strconv.Atoi(value)
-			if err != nil || parsed < 1 {
-				return settings, fmt.Errorf("%s must be a positive integer", name)
-			}
-			*target = parsed
+	if value := os.Getenv("INTERVAL"); value != "" {
+		seconds, err := strconv.Atoi(value)
+		if err != nil || seconds < 1 {
+			return settings, fmt.Errorf("INTERVAL must be a positive integer")
 		}
+		settings.Interval = seconds
 	}
 	return settings, state.SaveSettings(db, settings)
 }
