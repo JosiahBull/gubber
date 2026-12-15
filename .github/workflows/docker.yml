@@ -2,6 +2,8 @@ name: Docker
 
 on:
   pull_request:
+  repository_dispatch:
+    types: [dependabot-merged]
   push:
     branches:
       - 'main'
@@ -9,6 +11,7 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
+  PUBLISH_IMAGE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
 
 jobs:
   docker:
@@ -36,6 +39,7 @@ jobs:
           platforms: ${{ matrix.platform }}
 
       - name: Login to Container Registry
+        if: env.PUBLISH_IMAGE == 'true'
         uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
@@ -53,14 +57,15 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          push: ${{ env.PUBLISH_IMAGE == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           platforms: ${{ matrix.platform }}
 
       - name: Generate artifact attestation
+        if: env.PUBLISH_IMAGE == 'true'
         uses: actions/attest-build-provenance@v4
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          push-to-registry: true

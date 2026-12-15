@@ -1,0 +1,62 @@
+name: Merge Dependabot updates
+
+on:
+  workflow_run:
+    workflows: [Docker, Run golangci-lint, Tests, precommit]
+    types: [completed]
+    branches: ['dependabot/**']
+
+permissions:
+  checks: read
+  contents: write
+  pull-requests: write
+  statuses: read
+
+concurrency:
+  group: dependabot-merge-${{ github.event.workflow_run.head_branch }}
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Merge the tested Dependabot commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          pr=$(gh api --method GET "repos/$GH_REPO/pulls" \
+            -f "head=${GH_REPO%%/*}:$HEAD_BRANCH" -f base=main -f state=open |
+            jq -r --arg sha "$HEAD_SHA" --arg repo "$GH_REPO" '
+              .[] | select(.user.login == "dependabot[bot]" and
+                .head.sha == $sha and .head.repo.full_name == $repo and
+                (.draft | not)) | .number')
+          if [ -z "$pr" ]; then
+            exit 0
+          fi
+
+          # A missing or pending check leaves the PR open for the next CI event.
+          if ! checks=$(gh pr checks "$pr" --json name,workflow,state); then
+            exit 0
+          fi
+          if ! jq -e '
+            def passed($workflow; $job):
+              any(.[]; .workflow == $workflow and .name == $job and .state == "SUCCESS");
+            passed("Tests"; "unit tests") and
+            passed("Run golangci-lint"; "lint checker") and
+            passed("precommit"; "pre-commit") and
+            passed("Docker"; "docker (linux/amd64)") and
+            passed("Docker"; "docker (linux/arm64)") and
+            all(.[]; .state == "SUCCESS" or .state == "NEUTRAL" or .state == "SKIPPED")
+          ' <<< "$checks" > /dev/null; then
+            exit 0
+          fi
+
+          gh pr merge "$pr" --squash --match-head-commit "$HEAD_SHA"
+
+          # Merges made with GITHUB_TOKEN do not trigger the main push workflow.
+          gh api --method POST "repos/$GH_REPO/dispatches" -f event_type=dependabot-merged

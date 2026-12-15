@@ -1,8 +1,8 @@
+FROM golang:1.27.5 AS go-toolchain
 FROM ghcr.io/josiahbull/dotfiles:main
 
 # Install Golang
-ENV GO_LINK=https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
-RUN curl -L $GO_LINK | tar -C /usr/local -xzf -
+COPY --from=go-toolchain /usr/local/go /usr/local/go
 RUN echo 'export PATH=$PATH:/usr/local/go/bin' >> /root/.bashrc
 RUN echo 'export PATH=$PATH:/usr/local/go/bin' >> /root/.zshrc
 
