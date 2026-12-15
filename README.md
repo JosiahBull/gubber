@@ -8,6 +8,17 @@ Gubber creates `gubber.db` in `LOCATION` for backup settings and the inventory o
 
 When upgrading a generation-based installation, stop Gubber and rename `LOCATION/T-0` to `LOCATION/bundles` to carry forward the latest backups, including those for deleted repositories. Move the old `gubber.db` aside and set any custom interval or staging directory in the environment for the next start. Gubber creates a fresh database and inventories the bundles.
 
+## Repository filters
+
+Set `INCLUDE_REPOS` and `EXCLUDE_REPOS` to comma-separated globs. Patterns with a slash match the full GitHub `owner/repo` name. Patterns without a slash match repository names across owners. Matching is case-insensitive.
+
+```dotenv
+INCLUDE_REPOS="my-account/*,my-org/tool-*"
+EXCLUDE_REPOS="my-org/tool-sandbox,archive-*"
+```
+
+An empty inclusion list allows every repository visible to the token. Exclusions take precedence and existing bundles stay on disk when a repository is filtered out. Gubber saves the lists in SQLite. Set a variable to an empty string to clear its saved list, or omit it to reuse the saved list.
+
 ## Installation
 
 ```bash

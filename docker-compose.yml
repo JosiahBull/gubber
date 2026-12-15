@@ -13,3 +13,5 @@ services:
       LOCATION: ./repository
       TEMP_LOCATION: ${TEMP_LOCATION:-}
       INTERVAL: ${INTERVAL:-}
+      INCLUDE_REPOS:
+      EXCLUDE_REPOS:

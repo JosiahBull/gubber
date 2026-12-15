@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
+	gh "github.com/google/go-github/v93/github"
 	"github.com/josiahbull/gubber/config"
 	"github.com/josiahbull/gubber/download"
 	"github.com/josiahbull/gubber/state"
@@ -78,7 +80,10 @@ func runBackupCycle(config *config.Config, github *download.GitHubAPI, downloade
 
 	fmt.Printf("Found %d repositories\n", len(repos))
 
-	fmt.Println("Checking remote Git refs")
+	repos = slices.DeleteFunc(repos, func(repo *gh.Repository) bool {
+		return !config.AllowsRepo(repo.GetFullName())
+	})
+	fmt.Printf("Checking remote Git refs for %d selected repositories\n", len(repos))
 	repos = downloader.ChangedRepos(config.Location, repos)
 
 	// download all the repos that we have not downloaded yet
