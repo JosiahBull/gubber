@@ -2,11 +2,8 @@ module github.com/josiahbull/gubber
 
 go 1.26.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
-require (
-	github.com/google/go-github v17.0.0+incompatible
-	golang.org/x/oauth2 v0.38.0
-)
+require github.com/google/go-github/v93 v93.0.0
 
-require github.com/google/go-querystring v1.1.0 // indirect
+require github.com/google/go-querystring v1.2.0 // indirect
