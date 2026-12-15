@@ -3,6 +3,7 @@ package download
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -216,5 +217,58 @@ func TestGetRepos_Paginated(t *testing.T) {
 	}
 	if repos[2].GetFullName() != "user/repo3" {
 		t.Errorf("repos[2] = %q, want %q", repos[2].GetFullName(), "user/repo3")
+	}
+}
+
+func TestGitHubListingFailures(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		path string
+		list func(*GitHubAPI) error
+	}{
+		{"organizations", "/user/orgs", func(api *GitHubAPI) error { _, err := api.GetOrgs(); return err }},
+		{"user repositories", "/user/repos", func(api *GitHubAPI) error { _, err := api.GetRepos(); return err }},
+		{"organization repositories", "/orgs/team/repos", func(api *GitHubAPI) error {
+			_, err := api.GetOrgRepos(&github.Organization{Login: strPtr("team")})
+			return err
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusServiceUnavailable} {
+				t.Run(http.StatusText(status), func(t *testing.T) {
+					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.URL.Path != test.path {
+							t.Errorf("request path = %q, want %q", r.URL.Path, test.path)
+						}
+						http.Error(w, "fixture failure", status)
+					}))
+					defer server.Close()
+					api := &GitHubAPI{ctx: context.Background(), client: newTestGitHubClient(t, server.URL)}
+					var response *github.ErrorResponse
+					if err := test.list(api); !errors.As(err, &response) || response.Response.StatusCode != status {
+						t.Fatalf("expected HTTP %d error, got %v", status, err)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestGetOrgReposFailsOnLaterPage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("page") == "2" {
+			http.Error(w, "page unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-RateLimit-Remaining", "1000")
+		w.Header().Set("Link", fmt.Sprintf("<http://%s%s?page=2>; rel=\"next\"", r.Host, r.URL.Path))
+		_, _ = w.Write([]byte(`[{"full_name":"team/first"}]`))
+	}))
+	defer server.Close()
+	api := &GitHubAPI{ctx: context.Background(), client: newTestGitHubClient(t, server.URL)}
+	repos, err := api.GetOrgRepos(&github.Organization{Login: strPtr("team")})
+	if err == nil || len(repos) != 0 {
+		t.Fatalf("expected later-page failure without a partial list, got %d repositories and error %v", len(repos), err)
 	}
 }

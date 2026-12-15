@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/google/go-github/v93/github"
@@ -146,5 +147,48 @@ func TestBackupRepos_AWriteFailureDoesNotBlockOtherRepos(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(location, "bundles", "org", "healthy.bundle")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBackupRepos_ExclusiveWriter(t *testing.T) {
+	root, stage := t.TempDir(), t.TempDir()
+	lock, err := os.OpenFile(filepath.Join(root, ".gubber.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	repos := []*github.Repository{makeRepo("org", "repo")}
+	if err := BackupReposWithDownloader(&mockDownloader{}, repos, root, stage); !errors.Is(err, syscall.EWOULDBLOCK) {
+		t.Fatalf("expected lock contention, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "bundles")); !os.IsNotExist(err) {
+		t.Fatalf("contending writer changed the backup directory: %v", err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if err := BackupReposWithDownloader(&mockDownloader{}, repos, root, stage); err != nil {
+		t.Fatalf("retry after lock release: %v", err)
+	}
+}
+
+func TestPublishBundleCleansPartialFileAfterRenameError(t *testing.T) {
+	dir := t.TempDir()
+	source, destination := filepath.Join(dir, "staged"), filepath.Join(dir, "bundle")
+	if err := os.WriteFile(source, []byte("incoming bundle"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(destination, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := publishBundle(source, destination); err == nil {
+		t.Fatal("expected publishing over a directory to fail")
+	}
+	files, err := filepath.Glob(filepath.Join(dir, ".gubber-*.part"))
+	if err != nil || len(files) != 0 {
+		t.Fatalf("temporary files = %v, error = %v", files, err)
 	}
 }
