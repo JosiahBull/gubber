@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/go-github/github"
+	"github.com/google/go-github/v93/github"
 )
 
 // mockDownloader writes a partial staged bundle before returning an injected error.

@@ -12,7 +12,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/google/go-github/github"
+	"github.com/google/go-github/v93/github"
 )
 
 type Downloader struct {
@@ -137,7 +137,7 @@ func MigrateReposWithDownloader(dl RepoDownloader, repos []*github.Repository, l
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return fmt.Errorf("lock backup directory: %w", err)
 	}
@@ -146,7 +146,7 @@ func MigrateReposWithDownloader(dl RepoDownloader, repos []*github.Repository, l
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(stage)
+	defer func() { _ = os.RemoveAll(stage) }()
 
 	var failures []error
 	rotated := false
@@ -240,7 +240,7 @@ func publishBundle(source, destination string) error {
 	if err != nil {
 		return err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	info, err := input.Stat()
 	if err != nil {
 		return err
@@ -254,8 +254,8 @@ func publishBundle(source, destination string) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(output.Name())
-	defer output.Close()
+	defer func() { _ = os.Remove(output.Name()) }()
+	defer func() { _ = output.Close() }()
 
 	if _, err := io.Copy(output, input); err != nil {
 		return err

@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/google/go-github/github"
+	"github.com/google/go-github/v93/github"
 )
 
 func TestDownloadRepo_CommandInjectionGuard(t *testing.T) {
