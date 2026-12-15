@@ -1,48 +1,61 @@
 package config
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"strconv"
+
+	"github.com/josiahbull/gubber/state"
 )
 
 type Config struct {
-	Token        string
-	Location     string
-	TempLocation string
-	Interval     int
-	Backups      int
+	Token    string
+	Location string
+	state.Settings
 }
 
-func NewConfig() (*Config, error) {
-	token := os.Getenv("GITHUB_TOKEN")
+func NewConfig() (*Config, *sql.DB, error) {
 	location := os.Getenv("LOCATION")
-	interval := os.Getenv("INTERVAL")
-	backups := os.Getenv("BACKUPS")
-	tmp_location := os.Getenv("TEMP_LOCATION")
-
-	// ensure tmp_location exists on the filesystem
-	if _, err := os.Stat(tmp_location); os.IsNotExist(err) {
-		return nil, fmt.Errorf("temp location does not exist: %v", tmp_location)
+	if location == "" {
+		return nil, nil, fmt.Errorf("LOCATION must specify a backup directory")
 	}
-
-	// parse interval as int
-	interval_int, err := strconv.Atoi(interval)
+	db, err := state.Open(location)
 	if err != nil {
-		return nil, fmt.Errorf("invalid interval: %v", err)
+		return nil, nil, err
 	}
-
-	// parse backups as int
-	backups_int, err := strconv.Atoi(backups)
+	settings, err := loadSettings(db)
 	if err != nil {
-		return nil, fmt.Errorf("invalid backups: %v", err)
+		_ = db.Close()
+		return nil, nil, err
+	}
+	return &Config{Token: os.Getenv("GITHUB_TOKEN"), Location: location, Settings: settings}, db, nil
+}
+
+func loadSettings(db *sql.DB) (state.Settings, error) {
+	settings, err := state.LoadSettings(db)
+	if err != nil {
+		return settings, err
+	}
+	if value := os.Getenv("TEMP_LOCATION"); value != "" {
+		settings.TempLocation = value
+	}
+	info, err := os.Stat(settings.TempLocation)
+	if err != nil {
+		return settings, fmt.Errorf("invalid TEMP_LOCATION: %w", err)
+	}
+	if !info.IsDir() {
+		return settings, fmt.Errorf("TEMP_LOCATION is not a directory: %s", settings.TempLocation)
 	}
 
-	return &Config{
-		Token:        token,
-		Location:     location,
-		Interval:     interval_int,
-		Backups:      backups_int,
-		TempLocation: tmp_location,
-	}, nil
+	for name, target := range map[string]*int{"INTERVAL": &settings.Interval, "BACKUPS": &settings.Backups} {
+		if value := os.Getenv(name); value != "" {
+			parsed, err := strconv.Atoi(value)
+			if err != nil || parsed < 1 {
+				return settings, fmt.Errorf("%s must be a positive integer", name)
+			}
+			*target = parsed
+		}
+	}
+	return settings, state.SaveSettings(db, settings)
 }

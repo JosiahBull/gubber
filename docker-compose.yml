@@ -11,6 +11,6 @@ services:
     environment:
       GITHUB_TOKEN: ${GITHUB_TOKEN}
       LOCATION: ./repository
-      TEMP_LOCATION: ${TEMP_LOCATION:-/tmp}
-      INTERVAL: ${INTERVAL:-86400}
-      BACKUPS: ${BACKUPS:-30}
+      TEMP_LOCATION: ${TEMP_LOCATION:-}
+      INTERVAL: ${INTERVAL:-}
+      BACKUPS: ${BACKUPS:-}
