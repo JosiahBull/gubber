@@ -154,7 +154,7 @@ func TestDownloadRepo_Success(t *testing.T) {
 	if changed := d.ChangedRepos(backupRoot, repos); len(changed) != 1 {
 		t.Fatal("new branches and tags must trigger a backup")
 	}
-	if err := d.MigrateRepos(d.ChangedRepos(backupRoot, repos), backupRoot, 3, staging); err != nil {
+	if err := d.MigrateRepos(d.ChangedRepos(backupRoot, repos), &backupRoot, 3, &staging); err != nil {
 		t.Fatal(err)
 	}
 	if changed := d.ChangedRepos(backupRoot, repos); len(changed) != 0 {

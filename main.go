@@ -78,11 +78,16 @@ func main() {
 			continue
 		}
 
-		fmt.Printf("Backing up %d repositories\n", len(repos))
-		if err := downloader.MigrateRepos(repos, config.Location, config.Backups, config.TempLocation); err != nil {
+		fmt.Printf("Downloading %d repos\n", len(repos))
+
+		fmt.Printf("Downloading all %d repositories, and migrating old ones\n", len(repos))
+
+		err = downloader.MigrateRepos(repos, &config.Location, config.Backups, &config.TempLocation)
+		if err != nil {
 			fmt.Printf("Backup cycle completed with errors:\n%v\n", err)
 			continue
 		}
+
 		fmt.Println("Done")
 	}
 }
