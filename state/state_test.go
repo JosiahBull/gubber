@@ -48,3 +48,60 @@ func TestRefreshBackupsUsesPublishedBundles(t *testing.T) {
 		t.Fatalf("expected no current bundles, count = %d, err = %v", count, err)
 	}
 }
+
+func TestRefreshBackupsRollsBackPartialInventory(t *testing.T) {
+	root := t.TempDir()
+	db, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	owner := filepath.Join(root, "bundles", "org")
+	if err := os.MkdirAll(owner, 0755); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(owner, "old.bundle")
+	if err := os.WriteFile(old, []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RefreshBackups(db, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(old); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"first.bundle", "last.bundle"} {
+		if err := os.WriteFile(filepath.Join(owner, name), []byte("new"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`
+		CREATE TRIGGER fail_last BEFORE INSERT ON repository_backups
+		WHEN NEW.repository = 'org/last' BEGIN SELECT RAISE(ABORT, 'injected failure'); END
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if err := RefreshBackups(db, root); err == nil {
+		t.Fatal("expected inventory update to fail")
+	}
+	var repositories string
+	if err := db.QueryRow("SELECT group_concat(repository) FROM repository_backups").Scan(&repositories); err != nil {
+		t.Fatal(err)
+	}
+	if repositories != "org/old" {
+		t.Fatalf("inventory after rollback = %q, want org/old", repositories)
+	}
+	if _, err := db.Exec("DROP TRIGGER fail_last"); err != nil {
+		t.Fatal(err)
+	}
+	if err := RefreshBackups(db, root); err != nil {
+		t.Fatalf("retry failed: %v", err)
+	}
+	if err := db.QueryRow("SELECT group_concat(repository) FROM (SELECT repository FROM repository_backups ORDER BY repository)").Scan(&repositories); err != nil {
+		t.Fatal(err)
+	}
+	if repositories != "org/first,org/last" {
+		t.Fatalf("inventory after retry = %q, want both new repositories", repositories)
+	}
+}
