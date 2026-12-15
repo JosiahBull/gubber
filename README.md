@@ -18,3 +18,9 @@ docker-compose --env-file .env up -d
 ## Licensing and Contribution
 
 Unless otherwise stated, all contributions will be licensed under the [MIT license](./LICENSE).
+
+## Releases
+
+Tag a commit on `main` with a stable version, for example `v0.1.0`, and push the tag. The release workflow runs the standard tests, lint and pre-commit checks, builds Linux amd64 and arm64 images, and publishes a GitHub release with generated notes.
+
+GHCR publishes the combined image as `ghcr.io/josiahbull/gubber:0.1.0`, with rolling `0.1` and `latest` tags. Pin the full version in Compose for a reproducible deployment. The existing `main` image follows changes to the main branch.
