@@ -107,11 +107,17 @@ func TestDownloadRepo_Success(t *testing.T) {
 		cloneBaseURL: srcDir + "/%s%s.git",
 	}
 
-	destDir := t.TempDir()
+	backupRoot := t.TempDir()
+	destDir := filepath.Join(backupRoot, "T-0")
 	repo := &github.Repository{
 		Name:     &name,
 		FullName: &fullName,
 		Owner:    &github.User{Login: &owner},
+	}
+
+	repos := []*github.Repository{repo}
+	if changed := d.ChangedRepos(backupRoot, repos); len(changed) != 1 {
+		t.Fatalf("expected a backup for a missing bundle, got %d", len(changed))
 	}
 
 	err := d.DownloadRepo(repo, &destDir)
@@ -137,6 +143,25 @@ func TestDownloadRepo_Success(t *testing.T) {
 	clonedGitDir := filepath.Join(destDir, owner, name+".git")
 	if Exists(clonedGitDir) {
 		t.Error("cloned .git directory was not cleaned up")
+	}
+
+	if changed := d.ChangedRepos(backupRoot, repos); len(changed) != 0 {
+		t.Fatal("unchanged refs triggered another backup")
+	}
+	run(bareDir, "git", "tag", "-a", "v1", "-m", "release")
+	run(bareDir, "git", "branch", "feature")
+	if changed := d.ChangedRepos(backupRoot, repos); len(changed) != 1 {
+		t.Fatal("new branches and tags must trigger a backup")
+	}
+	if err := d.DownloadRepo(repo, &destDir); err != nil {
+		t.Fatal(err)
+	}
+	if changed := d.ChangedRepos(backupRoot, repos); len(changed) != 0 {
+		t.Fatal("annotated tag or HEAD was counted twice")
+	}
+	run(bareDir, "git", "branch", "-D", "feature")
+	if changed := d.ChangedRepos(backupRoot, repos); len(changed) != 1 {
+		t.Fatal("a deleted branch must trigger a backup")
 	}
 }
 

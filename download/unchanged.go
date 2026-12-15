@@ -1,76 +1,55 @@
 package download
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
-	"os"
+	"maps"
+	"path/filepath"
+	"strings"
 
 	"github.com/google/go-github/github"
 )
 
-type JsonRepos struct {
-	Repos map[string]string `json:"repos"`
+// ChangedRepos compares the remote refs with the current bundle's refs. The
+// bundle on disk is the backup record, so a missing bundle always needs a clone.
+func (d *Downloader) ChangedRepos(location string, repos []*github.Repository) []*github.Repository {
+	var changed []*github.Repository
+	for _, repo := range repos {
+		if err := validateRepo(repo); err != nil {
+			fmt.Println("Skipping repository:", err)
+			continue
+		}
+
+		remote, err := d.gitRefs("ls-remote", "--refs", d.cloneURL(repo))
+		if err != nil {
+			fmt.Printf("Failed to list remote refs for %s: %v\n", repo.GetFullName(), err)
+			continue
+		}
+		if len(remote) == 0 {
+			continue
+		}
+
+		bundle := filepath.Join(location, "T-0", repo.GetOwner().GetLogin(), repo.GetName()+".bundle")
+		local, err := d.gitRefs("bundle", "list-heads", bundle)
+		if err != nil || !maps.Equal(remote, local) {
+			changed = append(changed, repo)
+		}
+	}
+	return changed
 }
 
-func RemoveUnchangedRepos(lister RepoLister, location string, repos []*github.Repository) ([]*github.Repository, error) {
-	commits, err := lister.GetLastCommits(repos)
+func (d *Downloader) gitRefs(args ...string) (map[string]string, error) {
+	output, err := d.gitCommand(args...).Output()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get last commits due to error %w", err)
+		return nil, d.gitError(err)
 	}
 
-	file, err := os.Open(location + "/repos.json")
-
-	if os.IsNotExist(err) {
-		file, err = os.Create(location + "/repos.json")
-		if err != nil {
-			return nil, fmt.Errorf("failed to create repos.json due to error %w", err)
-		}
-		_, err := file.Write([]byte("{}"))
-		if err != nil {
-			return nil, fmt.Errorf("failed to write to repos.json due to error %w", err)
+	refs := make(map[string]string)
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+		fields := strings.Fields(line)
+		// Bundles can also list HEAD. Compare only refs, as ls-remote --refs does.
+		if len(fields) == 2 && strings.HasPrefix(fields[1], "refs/") {
+			refs[fields[1]] = fields[0]
 		}
 	}
-
-	if err != nil {
-		return nil, fmt.Errorf("failed to open repos.json due to error %w", err)
-	}
-
-	byteValue, err := io.ReadAll(file)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read repos.json due to error %w", err)
-	}
-
-	var jsonRepos JsonRepos
-	err = json.Unmarshal(byteValue, &jsonRepos)
-	if err != nil {
-		fmt.Printf("failed to unmarshal repos.json due to error %v\n", err)
-		jsonRepos = JsonRepos{
-			Repos: make(map[string]string),
-		}
-	}
-
-	newRepos := make([]*github.Repository, 0)
-	for i, repo := range repos {
-		if commit, ok := jsonRepos.Repos[repo.GetFullName()]; ok {
-			if commit != *commits[i] {
-				newRepos = append(newRepos, repo)
-			}
-		} else {
-			newRepos = append(newRepos, repo)
-		}
-		jsonRepos.Repos[repo.GetFullName()] = *commits[i]
-	}
-
-	jsonReposBytes, err := json.Marshal(jsonRepos)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal jsonRepos due to error %w", err)
-	}
-
-	err = os.WriteFile(location+"/repos.json", jsonReposBytes, 0644)
-	if err != nil {
-		return nil, fmt.Errorf("failed to write to repos.json due to error %w", err)
-	}
-
-	return newRepos, nil
+	return refs, nil
 }

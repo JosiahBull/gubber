@@ -69,22 +69,8 @@ func main() {
 
 		fmt.Printf("Found %d repositories\n", len(repos))
 
-		fmt.Println("Removing empty repositories")
-
-		repos, err = github.RemoveEmptyRepos(repos)
-		if err != nil {
-			fmt.Printf("failed to remove empty repos due to error %v\n", err)
-			continue
-		}
-
-		fmt.Printf("Found %d repositories\n", len(repos))
-
-		fmt.Println("Removing unchanged repositories")
-		repos, err = download.RemoveUnchangedRepos(github, config.Location, repos)
-		if err != nil {
-			fmt.Printf("failed to remove unchanged repos due to error %v\n", err)
-			continue
-		}
+		fmt.Println("Checking remote Git refs")
+		repos = downloader.ChangedRepos(config.Location, repos)
 
 		// download all the repos that we have not downloaded yet
 		if len(repos) == 0 {
