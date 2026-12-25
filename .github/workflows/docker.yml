@@ -13,6 +13,10 @@ env:
   IMAGE_NAME: ${{ github.repository }}
   PUBLISH_IMAGE: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
 
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   docker:
     runs-on: ubuntu-latest
@@ -22,21 +26,15 @@ jobs:
       attestations: write
       id-token: write
 
-    strategy:
-      matrix:
-        platform: [
-          linux/amd64,
-          linux/arm64
-        ]
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
-        with:
-          platforms: ${{ matrix.platform }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
 
       - name: Login to Container Registry
         if: env.PUBLISH_IMAGE == 'true'
@@ -51,6 +49,11 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=sha,format=long
+            type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push Docker image
         id: push
@@ -60,7 +63,16 @@ jobs:
           push: ${{ env.PUBLISH_IMAGE == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          platforms: ${{ matrix.platform }}
+          platforms: linux/amd64,linux/arm64
+
+      - name: Verify the published index has both architectures
+        if: env.PUBLISH_IMAGE == 'true'
+        env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          docker buildx imagetools inspect "${IMAGE,,}@$DIGEST" --raw |
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64","arm64"]'
 
       - name: Generate artifact attestation
         if: env.PUBLISH_IMAGE == 'true'
